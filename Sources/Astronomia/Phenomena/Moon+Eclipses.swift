@@ -229,7 +229,7 @@ struct LunarEclipseSearch<E: GeocentricEphemeris> {
 	/// Where the ephemeris doesn't cover the time, as past the end of its coverage, the time
 	/// moves back halfway to the latest time inside the circle, until a sample outside is
 	/// found, or the failing times come within the tolerance of one inside, when the failure
-	/// is thrown, as ``QuarterSearch`` closes a bracket.
+	/// is thrown, as ``AngleSearch`` closes a bracket.
 	///
 	/// - Parameters:
 	///   - near: A sample inside the circle.

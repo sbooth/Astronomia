@@ -6,15 +6,17 @@
 //
 
 /// A search of an interval for the instants when an angle that increases steadily, as the Sun's
-/// longitude or the excess of the Moon's longitude over the Sun's, reaches a multiple of 90°.
+/// longitude or the excess of the Moon's longitude over the Sun's, reaches any of some target
+/// angles, as the multiples of 90°.
 ///
-/// From each sample the next multiple is predicted from the angle's mean motion and bracketed by
+/// From each sample the next target is predicted from the angle's mean motion and bracketed by
 /// a margin either side, which the angle's true motion keeps it within, and the instant it is
-/// reached is found to 0.1 s by ``RootFinder``. The search then continues a day later. It
-/// assumes nothing of the span over which the angle can be evaluated: where it can't be at the
-/// end of a bracket, as past the end of an ephemeris's coverage, the bracket closes nearer the
-/// event.
-struct QuarterSearch<Failure: Error> {
+/// reached is found to 0.1 s by ``RootFinder``; a target more than a quarter turn ahead is
+/// first approached. The search then continues a day later, or
+/// halfway to the next target if that is nearer. It assumes nothing of the span over which the
+/// angle can be evaluated: where it can't be at the end of a bracket, as past the end of an
+/// ephemeris's coverage, the bracket closes nearer the event.
+struct AngleSearch<Failure: Error> {
 	/// The angle at a time.
 	struct Sample {
 		/// The time, in days after the start of the interval.
@@ -30,8 +32,14 @@ struct QuarterSearch<Failure: Error> {
 	/// The most evaluations to refine one event.
 	static var maximumIterations: Int { 100 }
 
+	/// The multiples of 90°, in radians.
+	static var quarters: [Double] { [0, halfPi, .pi, 3 * halfPi] }
+
 	/// The length of the interval, in days.
 	let length: Double
+	/// The target angles, in radians, in increasing order in the right-open interval [0, 2π),
+	/// without repeats.
+	let targets: [Double]
 	/// The angle's mean motion, in radians per day.
 	let meanMotion: Double
 	/// The half-width of the bracket around a predicted event, in days.
@@ -39,21 +47,52 @@ struct QuarterSearch<Failure: Error> {
 	/// Returns the angle at a time, in days after the start of the interval.
 	let evaluate: (Double) throws(Failure) -> Sample
 
-	/// Returns the multiples of 90° reached in the interval, in order: the quarter, from 0 for
-	/// 0° to 3 for 270°, and the instant.
+	/// Creates a search.
 	///
 	/// - Parameters:
-	///   - quarter: The only quarter to find, or `nil` for every quarter. Other quarters are
-	///     bracketed, to step past them, but not refined or returned.
-	///   - stoppingAfterFirst: Whether to stop at the first quarter found, without evaluating
+	///   - length: The length of the interval, in days.
+	///   - targets: The target angles, in radians, in increasing order in the right-open
+	///     interval [0, 2π), without repeats, by default the multiples of 90°.
+	///   - meanMotion: The angle's mean motion, in radians per day.
+	///   - margin: The half-width of the bracket around a predicted event, in days.
+	///   - evaluate: Returns the angle at a time, in days after the start of the interval.
+	init(length: Double, targets: [Double] = quarters, meanMotion: Double, margin: Double, evaluate: @escaping (Double) throws(Failure) -> Sample) {
+		self.length = length
+		self.targets = targets
+		self.meanMotion = meanMotion
+		self.margin = margin
+		self.evaluate = evaluate
+	}
+
+	/// Returns the targets reached in the interval, in order: the index of the target, and the
+	/// instant.
+	///
+	/// - Parameters:
+	///   - only: The index of the only target to find, or `nil` for every target. Other targets
+	///     are bracketed, to step past them, but not refined or returned; they must be farther
+	///     apart than twice the margin, as the multiples of 90° are, so that a bracket passes
+	///     no more than one.
+	///   - stoppingAfterFirst: Whether to stop at the first target found, without evaluating
 	///     the angle for the rest of the interval.
-	func events(only quarter: Int? = nil, stoppingAfterFirst: Bool = false) throws(Failure) -> [(quarter: Int, instant: Instant<TT>)] {
-		var events: [(quarter: Int, instant: Instant<TT>)] = []
+	func events(only: Int? = nil, stoppingAfterFirst: Bool = false) throws(Failure) -> [(index: Int, instant: Instant<TT>)] {
+		var events: [(index: Int, instant: Instant<TT>)] = []
+		guard !targets.isEmpty else { return events }
 		var current = try evaluate(0)
 		while current.time < length {
-			// The next multiple of 90° after the current angle, and when the angle reaches it
-			let index = Int((current.angle / halfPi).rounded(.down)) + 1
-			let target = Double(index) * halfPi
+			// The next target after the current angle, on the next turn past the last, and
+			// when the angle reaches it
+			let next = targets.firstIndex { $0 > current.angle } ?? targets.count
+			let index = next % targets.count
+			let target = next < targets.count ? targets[next] : targets[0] + twoPi
+			// How far the angle is past the target is told only within half a turn of it, so
+			// a target more than a quarter turn ahead, as when the targets are few, is first
+			// approached to within an eighth of a turn.
+			if target - current.angle > halfPi {
+				let approach = current.time + (target - current.angle - halfPi / 2) / meanMotion
+				guard approach < length else { break }
+				current = try evaluate(approach)
+				continue
+			}
 			let predicted = current.time + (target - current.angle) / meanMotion
 			/// How far past the target the angle is, negative before it.
 			let past = { (sample: Sample) in Self.reduced(sample.angle - target) }
@@ -82,20 +121,22 @@ struct QuarterSearch<Failure: Error> {
 				upper = sample
 			}
 			guard let upper else { break }
-			if let quarter, index % 4 != quarter {
-				// Step past another quarter without refining it.
+			if let only, index != only {
+				// Step past another target without refining it.
 				current = upper
 				continue
 			}
 			let event = try RootFinder.refine(lower, upper, time: \.time, tolerance: Self.tolerance, maximumIterations: Self.maximumIterations, evaluate: evaluate, function: past)
-			events.append((index % 4, event.instant))
+			events.append((index, event.instant))
 			if stoppingAfterFirst {
 				break
 			}
-			// The next event is days later.
-			let next = event.time + 1
-			guard next < length else { break }
-			current = try evaluate(next)
+			// The search continues a day later, or halfway to the next target if it is
+			// nearer, which is still before it.
+			let following = index + 1 < targets.count ? targets[index + 1] : targets[0] + twoPi
+			let resume = event.time + min(1, (following - targets[index]) / meanMotion / 2)
+			guard resume < length else { break }
+			current = try evaluate(resume)
 		}
 		return events
 	}

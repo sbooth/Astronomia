@@ -302,7 +302,7 @@ struct SolarEclipseSearch<E: GeocentricEphemeris> {
 	/// side holds; where it doesn't, as for a custom ephemeris, samples a step apart from the
 	/// bracket's inner end bracket the contact, which ``RootFinder`` finds to 0.1 s. Where the
 	/// ephemeris doesn't cover a sample, as past the end of its coverage, the step halves toward
-	/// the last sample, as ``QuarterSearch`` closes a bracket, until the contact is bracketed or
+	/// the last sample, as ``AngleSearch`` closes a bracket, until the contact is bracketed or
 	/// the failing time comes within the tolerance.
 	///
 	/// - Parameters:

@@ -84,7 +84,7 @@ extension Moon {
 		} catch {
 			throw Moon.PhaseError(error)
 		}
-		let search = QuarterSearch(length: interval.length, meanMotion: Phases.meanMotion, margin: Phases.margin) { (days: Double) throws(Moon.PhaseError) -> QuarterSearch<Moon.PhaseError>.Sample in
+		let search = AngleSearch(length: interval.length, meanMotion: Phases.meanMotion, margin: Phases.margin) { (days: Double) throws(Moon.PhaseError) -> AngleSearch<Moon.PhaseError>.Sample in
 			let instant: Instant<TT>
 			do throws(SearchInterval.Failure) {
 				instant = try interval.instant(days)
@@ -108,9 +108,9 @@ extension Moon {
 			if excess < 0 {
 				excess += twoPi
 			}
-			return QuarterSearch.Sample(time: min(days, interval.length), instant: instant, angle: excess < twoPi ? excess : 0)
+			return AngleSearch.Sample(time: min(days, interval.length), instant: instant, angle: excess < twoPi ? excess : 0)
 		}
-		return try search.events(only: kind?.index, stoppingAfterFirst: stoppingAfterFirst).map { Moon.PhaseEvent(kind: Moon.PhaseEvent.Kind.allCases[$0.quarter], instant: $0.instant) }
+		return try search.events(only: kind?.index, stoppingAfterFirst: stoppingAfterFirst).map { Moon.PhaseEvent(kind: Moon.PhaseEvent.Kind.allCases[$0.index], instant: $0.instant) }
 	}
 
 	/// Returns the phases of the Moon in an interval, in order, with the built-in ephemeris.
