@@ -14,17 +14,17 @@ import Testing
 	/// The angle at the start, in radians.
 	static let start = 0.3
 
-	/// A search of an angle that increases at a constant rate from ``start``, with each
-	/// sample's instant its time after J2000.0.
-	static func search(_ targets: [Double], length: Double) -> AngleSearch<Never> {
+	/// A search of an angle that increases at a constant rate from ``start``, by default its
+	/// mean motion, with each sample's instant its time after J2000.0.
+	static func search(_ targets: [Double], length: Double, rate actual: Double = rate) -> AngleSearch<Never> {
 		AngleSearch<Never>(length: length, targets: targets, meanMotion: rate, margin: 5) { (days: Double) -> AngleSearch<Never>.Sample in
-			let angle = (start + rate * days).truncatingRemainder(dividingBy: twoPi)
+			let angle = (start + actual * days).truncatingRemainder(dividingBy: twoPi)
 			return .init(time: days, instant: Instant<TT>(try! JulianDate.j2000.adding(days: days)), angle: angle)
 		}
 	}
 
 	/// The times a constant rate reaches targets in an interval, in order, by index.
-	static func crossings(_ targets: [Double], length: Double) -> [(index: Int, time: Double)] {
+	static func crossings(_ targets: [Double], length: Double, rate: Double = rate) -> [(index: Int, time: Double)] {
 		var crossings: [(index: Int, time: Double)] = []
 		for (index, target) in targets.enumerated() {
 			var angle = target > start ? target : target + twoPi
@@ -37,9 +37,9 @@ import Testing
 	}
 
 	/// Expects a search to find each crossing once, in order, within its tolerance.
-	static func expectCrossings(_ targets: [Double], length: Double, only: Int? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
-		let events = search(targets, length: length).events(only: only)
-		let expected = crossings(targets, length: length).filter { only == nil || $0.index == only }
+	static func expectCrossings(_ targets: [Double], length: Double, rate: Double = rate, only: Int? = nil, sourceLocation: SourceLocation = #_sourceLocation) {
+		let events = search(targets, length: length, rate: rate).events(only: only)
+		let expected = crossings(targets, length: length, rate: rate).filter { only == nil || $0.index == only }
 		#expect(events.map { $0.index } == expected.map { $0.index }, sourceLocation: sourceLocation)
 		for (event, crossing) in zip(events, expected) {
 			let time = event.instant.julianDate.daysSinceJ2000
@@ -56,9 +56,30 @@ import Testing
 	}
 
 	@Test func manyNearbyTargets() {
-		// Targets 20 minutes of motion apart, nearer than the margin of a prediction
+		// Targets 20 minutes of motion apart, nearer than the margin of a prediction, from day
+		// 40.7 to 43.4
 		let targets = (0 ..< 200).map { 1 + Double($0) * Self.rate / 72 }
-		Self.expectCrossings(targets, length: 30)
+		#expect(Self.crossings(targets, length: 50).count == 200)
+		Self.expectCrossings(targets, length: 50)
+	}
+
+	@Test func targetsPassedAtTheEnd() {
+		// In an interval of 43.2 ms, shorter than the tolerance, crossings at 25.92 ms and
+		// 34.56 ms: the refinement of the first ends at the end of the interval, past both.
+		let length = 0.0432 / secondsPerDay
+		let targets = [25.92, 34.56].map { Self.start + Self.rate * $0 / 1_000 / secondsPerDay }
+		#expect(Self.crossings(targets, length: length).count == 2)
+		Self.expectCrossings(targets, length: length)
+		// Stepping past the first without refining it
+		Self.expectCrossings(targets, length: length, only: 1)
+	}
+
+	@Test func anAngleSlowerThanItsMeanMotion() {
+		// An angle at a tenth of its mean motion never reaches a target nearly a turn ahead, and
+		// reaches one a little ahead after 348 days.
+		Self.expectCrossings([Self.start - 0.1], length: 400, rate: Self.rate / 10)
+		#expect(Self.search([Self.start - 0.1], length: 400, rate: Self.rate / 10).events().isEmpty)
+		Self.expectCrossings([Self.start + 0.6], length: 400, rate: Self.rate / 10)
 	}
 
 	@Test func oneTargetOverTurns() {

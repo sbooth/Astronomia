@@ -105,7 +105,9 @@ struct AngleSearch<Failure: Error> {
 			current = sample
 		}
 
-		while current.time < length {
+		// A target passed by the last sample, even one at the end of the interval, is found
+		// before the search ends.
+		while true {
 			let index = next % count
 			let target = targets[index] + twoPi * Double(next / count)
 			// The target on the raw angles, within a turn after the current angle
@@ -121,16 +123,20 @@ struct AngleSearch<Failure: Error> {
 				lower = before
 				upper = current
 			} else {
+				guard current.time < length else { break }
 				// How far ahead the target is, from the raw angles unless they are a turn out
 				var ahead = rawTarget - current.angle
 				if abs(ahead - (target - currentUnwrapped)) > .pi {
 					ahead = target - currentUnwrapped
 				}
-				// How far past the target the angle is is told only within half a turn of it, so
-				// a target more than a quarter turn ahead, as when the targets are few, is first
-				// approached to within an eighth of a turn.
+				// The angle's distance past the target is told only within half a turn of it, so a
+				// target more than a quarter turn ahead, as when the targets are few, is first
+				// approached to within an eighth of a turn, by steps of at most a quarter turn of
+				// the mean motion: an angle slower than its mean motion, as of a custom
+				// ephemeris, is then unwrapped within half a turn of the step, not onto the next
+				// turn past a target it never reaches.
 				if ahead > halfPi {
-					let approach = current.time + (ahead - halfPi / 2) / meanMotion
+					let approach = current.time + min(ahead - halfPi / 2, halfPi) / meanMotion
 					guard approach < length else { break }
 					advance(to: try evaluate(approach))
 					if currentUnwrapped < target {
@@ -191,9 +197,14 @@ struct AngleSearch<Failure: Error> {
 			if let event {
 				// The search continues a day later, or halfway to the next target if it is
 				// nearer; if that is past it, the target is bracketed from the sample before it.
+				// Past the end of the interval, it continues from the end of the bracket, the
+				// latest sample, so that targets it passed are found.
 				let resume = event.time + min(1, (following - target) / meanMotion / 2)
-				guard resume < length else { break }
-				advance(to: try evaluate(resume))
+				if resume < length {
+					advance(to: try evaluate(resume))
+				} else {
+					advance(to: upper)
+				}
 			} else {
 				// Step past another target without refining it.
 				advance(to: upper)

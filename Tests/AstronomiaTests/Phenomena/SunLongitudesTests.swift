@@ -109,6 +109,11 @@ import Testing
 		#expect(throws: Sun.LongitudeError.invalidLongitude) { try Sun.longitudeEvents([.degrees(.nan)], from: start, to: start) }
 		#expect(throws: Sun.LongitudeError.invalidLongitude) { try Sun.nextLongitudeEvent(.degrees(.infinity), after: start) }
 		#expect(throws: Sun.LongitudeError.invalidInterval) { try Sun.longitudeEvents([.degrees(45)], from: start, to: Self.instant(2_461_040.5)) }
+		// An Earth on an orbit ten times as long doesn't bring the Sun a turn round in a year,
+		// and a longitude 10° behind it isn't reached.
+		let slow = CircularEphemeris(period: 3_652.563_63)
+		let longitude = try Seasons.apparentLongitude(at: start, earthOrientation: .model, ephemeris: slow)
+		#expect(throws: Sun.LongitudeError.longitudeNotFound) { try Sun.nextLongitudeEvent(.radians(longitude - Angle.degrees(10).radians), after: start, ephemeris: slow) }
 		// Past the ephemeris's coverage, which ends before the Sun reaches 270°
 		#expect(throws: Sun.LongitudeError.ephemeris(.outsideCoverage)) { try Sun.nextLongitudeEvent(.degrees(270), after: Self.instant(2_460_965.5), ephemeris: Self.excerpt) }
 	}
