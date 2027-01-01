@@ -12,8 +12,8 @@
 /// From each sample the next target is predicted from the angle's mean motion and bracketed by
 /// a margin either side, which the angle's true motion keeps it within, and the instant it is
 /// reached is found to 0.1 s by ``RootFinder``; a target more than a quarter turn ahead is
-/// first approached. The search then continues a day later, or
-/// halfway to the next target if that is nearer. It assumes nothing of the span over which the
+/// first approached. The search then continues a day later, or halfway to the next target if
+/// that is nearer, taking the targets in turn. It assumes nothing of the span over which the
 /// angle can be evaluated: where it can't be at the end of a bracket, as past the end of an
 /// ephemeris's coverage, the bracket closes nearer the event.
 struct AngleSearch<Failure: Error> {
@@ -67,76 +67,137 @@ struct AngleSearch<Failure: Error> {
 	/// Returns the targets reached in the interval, in order: the index of the target, and the
 	/// instant.
 	///
+	/// The targets are taken in turn, each once: after a target, the next is the one after it,
+	/// on the next turn after the last. Angles are compared on a scale that doesn't wrap, each
+	/// sample's angle unwrapped from the last by the mean motion between them, so a target
+	/// passed within the tolerance of the one before it, as when targets are nearer than the
+	/// angle's motion in 0.1 s, is bracketed between a sample before it and the sample after it,
+	/// not taken for one ahead.
+	///
 	/// - Parameters:
 	///   - only: The index of the only target to find, or `nil` for every target. Other targets
-	///     are bracketed, to step past them, but not refined or returned; they must be farther
-	///     apart than twice the margin, as the multiples of 90° are, so that a bracket passes
-	///     no more than one.
+	///     are bracketed, to step past them, but not refined or returned.
 	///   - stoppingAfterFirst: Whether to stop at the first target found, without evaluating
 	///     the angle for the rest of the interval.
 	func events(only: Int? = nil, stoppingAfterFirst: Bool = false) throws(Failure) -> [(index: Int, instant: Instant<TT>)] {
 		var events: [(index: Int, instant: Instant<TT>)] = []
 		guard !targets.isEmpty else { return events }
+		let count = targets.count
 		var current = try evaluate(0)
-		while current.time < length {
-			// The next target after the current angle, on the next turn past the last, and
-			// when the angle reaches it
-			let next = targets.firstIndex { $0 > current.angle } ?? targets.count
-			let index = next % targets.count
-			let target = next < targets.count ? targets[next] : targets[0] + twoPi
-			// How far the angle is past the target is told only within half a turn of it, so
-			// a target more than a quarter turn ahead, as when the targets are few, is first
-			// approached to within an eighth of a turn.
-			if target - current.angle > halfPi {
-				let approach = current.time + (target - current.angle - halfPi / 2) / meanMotion
-				guard approach < length else { break }
-				current = try evaluate(approach)
-				continue
-			}
-			let predicted = current.time + (target - current.angle) / meanMotion
-			/// How far past the target the angle is, negative before it.
-			let past = { (sample: Sample) in Self.reduced(sample.angle - target) }
+		// The scale that doesn't wrap starts at the first sample's angle, and each sample is
+		// unwrapped from the current one.
+		var currentUnwrapped = current.angle
+		/// Returns a sample's angle on the scale that doesn't wrap, from the current sample's
+		/// by the mean motion between them.
+		func unwrapped(_ sample: Sample) -> Double {
+			let motion = meanMotion * (sample.time - current.time)
+			return currentUnwrapped + motion + Self.reduced(sample.angle - current.angle - motion)
+		}
+		// The next target, counted from the first target of the first sample's turn: its index
+		// is `next % count`, on turn `next / count`.
+		var next = targets.firstIndex { $0 > current.angle } ?? count
+		// A sample before the next target
+		var before = current
 
-			// The bracket is the margin either side of the prediction, within the interval and
-			// after the current time, which is before the event.
-			var lower = current
-			var upper: Sample? = nil
-			if predicted - margin > current.time, predicted - margin < length {
-				let sample = try evaluate(predicted - margin)
-				if past(sample) < 0 {
-					lower = sample
-				} else {
-					upper = sample
+		/// Moves the current sample on, keeping it on the scale.
+		func advance(to sample: Sample) {
+			currentUnwrapped = unwrapped(sample)
+			current = sample
+		}
+
+		while current.time < length {
+			let index = next % count
+			let target = targets[index] + twoPi * Double(next / count)
+			// The target on the raw angles, within a turn after the current angle
+			let rawTarget = targets[index] > current.angle ? targets[index] : targets[index] + twoPi
+			/// How far past the target the angle is, negative before it.
+			let past = { (sample: Sample) in Self.reduced(sample.angle - rawTarget) }
+
+			let lower: Sample
+			let upper: Sample
+			if currentUnwrapped >= target {
+				// The angle passed the target between a sample before it and the current sample,
+				// as when it is within the tolerance of the target before it.
+				lower = before
+				upper = current
+			} else {
+				// How far ahead the target is, from the raw angles unless they are a turn out
+				var ahead = rawTarget - current.angle
+				if abs(ahead - (target - currentUnwrapped)) > .pi {
+					ahead = target - currentUnwrapped
 				}
-			}
-			if upper == nil {
-				let sample = try sampleAfter(lower, past: past, at: min(predicted + margin, length))
-				guard past(sample) >= 0 else {
-					// The event is after the end of the interval, or past the bracket, which the
-					// angle's motion doesn't allow but a custom ephemeris might.
-					if sample.time >= length { break }
-					current = sample
+				// How far past the target the angle is is told only within half a turn of it, so
+				// a target more than a quarter turn ahead, as when the targets are few, is first
+				// approached to within an eighth of a turn.
+				if ahead > halfPi {
+					let approach = current.time + (ahead - halfPi / 2) / meanMotion
+					guard approach < length else { break }
+					advance(to: try evaluate(approach))
+					if currentUnwrapped < target {
+						before = current
+					}
 					continue
 				}
-				upper = sample
+				let predicted = current.time + ahead / meanMotion
+
+				// The bracket is the margin either side of the prediction, within the interval
+				// and after the current time, which is before the event.
+				var bracketLower = current
+				var bracketUpper: Sample? = nil
+				if predicted - margin > current.time, predicted - margin < length {
+					let sample = try evaluate(predicted - margin)
+					if past(sample) < 0 {
+						bracketLower = sample
+					} else {
+						bracketUpper = sample
+					}
+				}
+				if bracketUpper == nil {
+					let sample = try sampleAfter(bracketLower, past: past, at: min(predicted + margin, length))
+					guard past(sample) >= 0 else {
+						// The event is after the end of the interval, or past the bracket, which
+						// the angle's motion doesn't allow but a custom ephemeris might.
+						if sample.time >= length { break }
+						advance(to: sample)
+						before = current
+						continue
+					}
+					bracketUpper = sample
+				}
+				guard let bracketUpper else { break }
+				lower = bracketLower
+				upper = bracketUpper
 			}
-			guard let upper else { break }
-			if let only, index != only {
+
+			var event: Sample? = nil
+			if only == nil || index == only {
+				let found = try RootFinder.refine(lower, upper, time: \.time, tolerance: Self.tolerance, maximumIterations: Self.maximumIterations, evaluate: evaluate, function: past)
+				events.append((index, found.instant))
+				if stoppingAfterFirst {
+					break
+				}
+				event = found
+			}
+
+			// The next target, and a sample before it: the event if it is, or else the lower end
+			// of the bracket, which is before this target
+			next += 1
+			let following = targets[next % count] + twoPi * Double(next / count)
+			if let event, unwrapped(event) < following {
+				before = event
+			} else {
+				before = lower
+			}
+			if let event {
+				// The search continues a day later, or halfway to the next target if it is
+				// nearer; if that is past it, the target is bracketed from the sample before it.
+				let resume = event.time + min(1, (following - target) / meanMotion / 2)
+				guard resume < length else { break }
+				advance(to: try evaluate(resume))
+			} else {
 				// Step past another target without refining it.
-				current = upper
-				continue
+				advance(to: upper)
 			}
-			let event = try RootFinder.refine(lower, upper, time: \.time, tolerance: Self.tolerance, maximumIterations: Self.maximumIterations, evaluate: evaluate, function: past)
-			events.append((index, event.instant))
-			if stoppingAfterFirst {
-				break
-			}
-			// The search continues a day later, or halfway to the next target if it is
-			// nearer, which is still before it.
-			let following = index + 1 < targets.count ? targets[index + 1] : targets[0] + twoPi
-			let resume = event.time + min(1, (following - targets[index]) / meanMotion / 2)
-			guard resume < length else { break }
-			current = try evaluate(resume)
 		}
 		return events
 	}
