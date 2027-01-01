@@ -48,11 +48,11 @@ import Testing
 
 	@Test func quarterSearch() {
 		// An angle that never reaches the next quarter before the end
-		let search = QuarterSearch<Unavailable>(length: Self.length, meanMotion: 0.01, margin: 0.5) { (days: Double) throws(Unavailable) -> QuarterSearch<Unavailable>.Sample in
+		let search = AngleSearch<Unavailable>(length: Self.length, meanMotion: 0.01, margin: 0.5) { (days: Double) throws(Unavailable) -> AngleSearch<Unavailable>.Sample in
 			guard days < Self.length else { throw Unavailable() }
 			return .init(time: days, instant: Instant<TT>(JulianDate.j2000), angle: 0.1 + 0.01 * days)
 		}
-		let lower = QuarterSearch<Unavailable>.Sample(time: 0, instant: Instant<TT>(JulianDate.j2000), angle: 0.1)
+		let lower = AngleSearch<Unavailable>.Sample(time: 0, instant: Instant<TT>(JulianDate.j2000), angle: 0.1)
 		#expect(throws: Unavailable()) { try search.sampleAfter(lower, past: { $0.angle - halfPi }, at: Self.length) }
 	}
 }

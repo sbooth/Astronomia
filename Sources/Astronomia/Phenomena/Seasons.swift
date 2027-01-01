@@ -74,23 +74,38 @@ extension Seasons {
 		} catch {
 			throw SeasonError(error)
 		}
-		let search = QuarterSearch(length: interval.length, meanMotion: meanMotion, margin: margin) { (days: Double) throws(SeasonError) -> QuarterSearch<SeasonError>.Sample in
+		let search = AngleSearch(length: interval.length, meanMotion: meanMotion, margin: margin) { (days: Double) throws(SeasonError) -> AngleSearch<SeasonError>.Sample in
 			let instant: Instant<TT>
 			do throws(SearchInterval.Failure) {
 				instant = try interval.instant(days)
 			} catch {
 				throw SeasonError(error)
 			}
-			let place: ApparentPlace<ICRS>
+			let longitude: Double
 			do throws(EphemerisError) {
-				place = try Observer.geocenter.observation(at: instant, earthOrientation: earthOrientation, ephemeris: ephemeris).apparentPlace(of: E.sun)
+				longitude = try apparentLongitude(at: instant, earthOrientation: earthOrientation, ephemeris: ephemeris)
 			} catch {
 				throw .ephemeris(error)
 			}
-			let longitude = place.converted(to: TrueEclipticOfDate.self, earthOrientation: earthOrientation).position.spherical.longitude.radians
-			return QuarterSearch.Sample(time: min(days, interval.length), instant: instant, angle: longitude)
+			return AngleSearch.Sample(time: min(days, interval.length), instant: instant, angle: longitude)
 		}
-		return try search.events(only: kind?.index, stoppingAfterFirst: stoppingAfterFirst).map { SeasonEvent(kind: SeasonEvent.Kind.allCases[$0.quarter], instant: $0.instant) }
+		return try search.events(only: kind?.index, stoppingAfterFirst: stoppingAfterFirst).map { SeasonEvent(kind: SeasonEvent.Kind.allCases[$0.index], instant: $0.instant) }
+	}
+}
+
+extension Seasons {
+	/// Returns the Sun's apparent geocentric ecliptic longitude, in the true ecliptic and
+	/// equinox of date, in radians in the right-open interval [0, 2π).
+	///
+	/// - Parameters:
+	///   - instant: The instant.
+	///   - earthOrientation: Observed Earth orientation, whose celestial pole offsets and
+	///     precision apply to the nutation.
+	///   - ephemeris: The ephemeris of the Sun and the Earth.
+	/// - Throws: An ``EphemerisError`` if the Sun's place fails, as for an ``Observation``.
+	static func apparentLongitude<E: GeocentricEphemeris>(at instant: Instant<TT>, earthOrientation: EarthOrientation, ephemeris: E) throws(EphemerisError) -> Double {
+		let place = try Observer.geocenter.observation(at: instant, earthOrientation: earthOrientation, ephemeris: ephemeris).apparentPlace(of: E.sun)
+		return place.converted(to: TrueEclipticOfDate.self, earthOrientation: earthOrientation).position.spherical.longitude.radians
 	}
 }
 

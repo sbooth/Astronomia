@@ -30,6 +30,8 @@ struct CircularEphemeris: GeocentricEphemeris {
 
 	/// The phase of the orbit at J2000.0, in radians.
 	var phase = 0.0
+	/// The period of the orbit, in days.
+	var period = 365.256_363
 
 	var coverage: ClosedRange<Instant<TDB>> {
 		let days = 10_000 * daysPerJulianYear
@@ -40,7 +42,7 @@ struct CircularEphemeris: GeocentricEphemeris {
 		guard coverage.contains(tdb) else { throw .outsideCoverage }
 		func heliocentric(_ body: Body) -> (position: Vector3, velocity: Vector3) {
 			guard body != .sun, body != .solarSystemBarycenter else { return (.zero, .zero) }
-			let rate = twoPi / 365.256_363
+			let rate = twoPi / period
 			let (s, c) = Math.sincos(phase + rate * tdb.julianDate.daysSinceJ2000)
 			let earth = (position: Vector3(c, s, 0), velocity: Vector3(-s, c, 0) * rate)
 			guard body == .moon else { return earth }
